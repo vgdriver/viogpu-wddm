@@ -1017,7 +1017,7 @@ NTSTATUS VioGpuAdapter::QueryAdapterInfo(_In_ CONST DXGKARG_QUERYADAPTERINFO *pQ
                 // the 2.0 set is claimed (no MPO/HwQueue/IoMmu), and dxgkrnl
                 // has no version-alone check above 2.0.  (2.3 was tried and
                 // bugchecks: see the note at InitialData.Version.)
-                pDriverCaps->WDDMVersion = DXGKDDI_WDDMv2_2;
+                pDriverCaps->WDDMVersion = DXGKDDI_WDDMv2_3;
                 pDriverCaps->HighestAcceptableAddress.QuadPart = (ULONG64)-1;
                 // GPU virtual addressing is pure bookkeeping in the
                 // rendering-bypass model (real work rides virtio escapes;

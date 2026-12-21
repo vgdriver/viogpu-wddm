@@ -141,17 +141,9 @@ extern "C" NTSTATUS DriverEntry(_In_ DRIVER_OBJECT *pDriverObject, _In_ UNICODE_
     DbgPrint(TRACE_LEVEL_FATAL, ("---> VIOGPU FULL build on on %s %s\n", __DATE__, __TIME__));
     DRIVER_INITIALIZATION_DATA InitialData = {0};
 
-    // 2.2 is the highest version that costs nothing above the 2.0 (GpuMmu)
-    // feature set this driver implements: every DDI new in 2.1/2.2 is cap- or
-    // callback-conditional, and no dxgkrnl validation above 2.0 is keyed on
-    // the version alone.
-    // Do NOT raise this to 2.3: from the 2.3 kernel interface dxgkrnl routes
-    // every flip through DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay3
-    // (unimplemented here) and bugchecks 0xD1 on the NULL entry the moment
-    // the desktop flips.  The D3D11 runtime's 2.3 UMD DDI (needed for BGRA8
-    // typed UAV) is offered independently by the UMD's version ladder and
-    // does not require the KMD side to move.
-    InitialData.Version = DXGKDDI_INTERFACE_VERSION_WDDM2_2;
+    // WDDM 2.3 routes flips through DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay3
+    // (implemented as single-plane MPO3 backed by the existing primary scanout latch).
+    InitialData.Version = DXGKDDI_INTERFACE_VERSION_WDDM2_3;
 
     InitialData.DxgkDdiAddDevice = VioGpu3DAddDevice;
     InitialData.DxgkDdiStartDevice = VioGpu3DStartDevice;
@@ -199,6 +191,11 @@ extern "C" NTSTATUS DriverEntry(_In_ DRIVER_OBJECT *pDriverObject, _In_ UNICODE_
     InitialData.DxgkDdiCommitVidPn = VioGpu3DCommitVidPn;
     InitialData.DxgkDdiUpdateActiveVidPnPresentPath = VioGpu3DUpdateActiveVidPnPresentPath;
     InitialData.DxgkDdiSetVidPnSourceAddress = VioGpu3DSetVidPnSourceAddress;
+    InitialData.DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay3 =
+        VioGpu3DSetVidPnSourceAddressWithMultiPlaneOverlay3;
+    InitialData.DxgkDdiCheckMultiPlaneOverlaySupport3 = VioGpu3DCheckMultiPlaneOverlaySupport3;
+    InitialData.DxgkDdiGetMultiPlaneOverlayCaps = VioGpu3DGetMultiPlaneOverlayCaps;
+    InitialData.DxgkDdiGetPostCompositionCaps = VioGpu3DGetPostCompositionCaps;
     InitialData.DxgkDdiRecommendMonitorModes = VioGpu3DRecommendMonitorModes;
     InitialData.DxgkDdiQueryVidPnHWCapability = VioGpu3DQueryVidPnHWCapability;
     InitialData.DxgkDdiSystemDisplayEnable = VioGpu3DSystemDisplayEnable;
@@ -1593,6 +1590,97 @@ NTSTATUS VioGpu3DSetVidPnSourceAddress(_In_ CONST HANDLE hAdapter,
     VIOGPU_ASSERT_CHK(pAdapter != NULL);
 
     pAdapter->vidpn.SetVidPnSourceAddress(pSetVidPnSourceAddress);
+
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+APIENTRY
+VioGpu3DSetVidPnSourceAddressWithMultiPlaneOverlay3(
+    _In_ CONST HANDLE hAdapter,
+    _Inout_ DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3 *pSetVidPnSourceAddressWithMultiPlaneOverlay)
+{
+    DbgPrint(TRACE_LEVEL_VERBOSE, ("<---> %s\n", __FUNCTION__));
+
+    VioGpuAdapter *pAdapter = VioGpuAdapter::FromHandle(hAdapter);
+    VIOGPU_ASSERT_CHK(pAdapter != NULL);
+
+    return pAdapter->vidpn.SetVidPnSourceAddressWithMpo3(pSetVidPnSourceAddressWithMultiPlaneOverlay);
+}
+
+NTSTATUS
+APIENTRY
+VioGpu3DCheckMultiPlaneOverlaySupport3(
+    _In_ CONST HANDLE hAdapter,
+    _Inout_ DXGKARG_CHECKMULTIPLANEOVERLAYSUPPORT3 *pCheckMultiPlaneOverlaySupport)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+
+    if (!pCheckMultiPlaneOverlaySupport)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    pCheckMultiPlaneOverlaySupport->Supported = FALSE;
+    RtlZeroMemory(&pCheckMultiPlaneOverlaySupport->ReturnInfo,
+                  sizeof(pCheckMultiPlaneOverlaySupport->ReturnInfo));
+
+    if (pCheckMultiPlaneOverlaySupport->PlaneCount == 1 &&
+        pCheckMultiPlaneOverlaySupport->PostCompositionCount == 0 &&
+        pCheckMultiPlaneOverlaySupport->ppPlanes &&
+        pCheckMultiPlaneOverlaySupport->ppPlanes[0])
+    {
+        const DXGK_MULTIPLANE_OVERLAY_PLANE_WITH_SOURCE2 *pPlane =
+            pCheckMultiPlaneOverlaySupport->ppPlanes[0];
+        if (pPlane->LayerIndex == 0 &&
+            pPlane->PlaneAttributes.Rotation == D3DDDI_ROTATION_IDENTITY)
+        {
+            pCheckMultiPlaneOverlaySupport->Supported = TRUE;
+        }
+    }
+
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+APIENTRY
+VioGpu3DGetMultiPlaneOverlayCaps(_In_ CONST HANDLE hAdapter,
+                                  _Inout_ DXGKARG_GETMULTIPLANEOVERLAYCAPS *pGetMultiPlaneOverlayCaps)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+
+    if (!pGetMultiPlaneOverlayCaps)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* Avoid emitting _fltused in kernel-mode driver by writing IEEE-754 1.0f bits. */
+    static const UINT32 kFloatOneBits = 0x3F800000u;
+    pGetMultiPlaneOverlayCaps->MaxPlanes = 1;
+    pGetMultiPlaneOverlayCaps->MaxRGBPlanes = 1;
+    pGetMultiPlaneOverlayCaps->MaxYUVPlanes = 0;
+    pGetMultiPlaneOverlayCaps->OverlayCaps.Value = 0;
+    RtlCopyMemory(&pGetMultiPlaneOverlayCaps->MaxStretchFactor, &kFloatOneBits, sizeof(float));
+    RtlCopyMemory(&pGetMultiPlaneOverlayCaps->MaxShrinkFactor, &kFloatOneBits, sizeof(float));
+
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+APIENTRY
+VioGpu3DGetPostCompositionCaps(_In_ CONST HANDLE hAdapter,
+                               _Inout_ DXGKARG_GETPOSTCOMPOSITIONCAPS *pGetPostCompositionCaps)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+
+    if (!pGetPostCompositionCaps)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    static const UINT32 kFloatOneBits = 0x3F800000u;
+    RtlCopyMemory(&pGetPostCompositionCaps->MaxStretchFactor, &kFloatOneBits, sizeof(float));
+    RtlCopyMemory(&pGetPostCompositionCaps->MaxShrinkFactor, &kFloatOneBits, sizeof(float));
 
     return STATUS_SUCCESS;
 }

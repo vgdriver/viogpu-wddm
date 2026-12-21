@@ -247,6 +247,28 @@ NTSTATUS VioGpu3DSetVidPnSourceAddress(_In_ CONST HANDLE hAdapter,
 
 NTSTATUS
 APIENTRY
+VioGpu3DSetVidPnSourceAddressWithMultiPlaneOverlay3(
+    _In_ CONST HANDLE hAdapter,
+    _Inout_ DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3 *pSetVidPnSourceAddressWithMultiPlaneOverlay);
+
+NTSTATUS
+APIENTRY
+VioGpu3DCheckMultiPlaneOverlaySupport3(
+    _In_ CONST HANDLE hAdapter,
+    _Inout_ DXGKARG_CHECKMULTIPLANEOVERLAYSUPPORT3 *pCheckMultiPlaneOverlaySupport);
+
+NTSTATUS
+APIENTRY
+VioGpu3DGetMultiPlaneOverlayCaps(_In_ CONST HANDLE hAdapter,
+                                  _Inout_ DXGKARG_GETMULTIPLANEOVERLAYCAPS *pGetMultiPlaneOverlayCaps);
+
+NTSTATUS
+APIENTRY
+VioGpu3DGetPostCompositionCaps(_In_ CONST HANDLE hAdapter,
+                               _Inout_ DXGKARG_GETPOSTCOMPOSITIONCAPS *pGetPostCompositionCaps);
+
+NTSTATUS
+APIENTRY
 VioGpu3DCommitVidPn(_In_ CONST HANDLE hAdapter, _In_ CONST DXGKARG_COMMITVIDPN *CONST pCommitVidPn);
 
 NTSTATUS

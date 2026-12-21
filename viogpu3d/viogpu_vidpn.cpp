@@ -2934,9 +2934,9 @@ void VioGpuVidPN::FlipQueueClear()
     ReleaseSourceLock(oldIrql);
 }
 
-NTSTATUS VioGpuVidPN::SetVidPnSourceAddress(const DXGKARG_SETVIDPNSOURCEADDRESS *pSetVidPnSourceAddress)
+NTSTATUS VioGpuVidPN::UpdateSourceAddress(HANDLE hAllocation, PHYSICAL_ADDRESS primaryAddress)
 {
-    VioGpuAllocation *newRes = VioGpuAllocation::FromHandle(pSetVidPnSourceAddress->hAllocation);
+    VioGpuAllocation *newRes = VioGpuAllocation::FromHandle(hAllocation);
     if (newRes)
     {
         newRes->AddRef();
@@ -2944,13 +2944,13 @@ NTSTATUS VioGpuVidPN::SetVidPnSourceAddress(const DXGKARG_SETVIDPNSOURCEADDRESS 
 
     KIRQL oldIrql = AcquireSourceLock();
     VioGpuAllocation *oldRes = m_sourceRes;
-    m_sourceAddress = pSetVidPnSourceAddress->PrimaryAddress;
+    m_sourceAddress = primaryAddress;
     m_sourceRes = newRes;
     ReleaseSourceLock(oldIrql);
 
     if (oldRes)
     {
-        // DxgkDdiSetVidPnSourceAddress is called at PASSIVE_LEVEL for
+        // DxgkDdiSetVidPnSourceAddress* is called at PASSIVE_LEVEL for
         // mode-switch and at DIRQL for MMIO-based flips
         // (FlipCaps.FlipOnVSyncMmIo = TRUE). The destructor reaches
         // PAGED_CODE() through ~VioGpuDeviceAllocation, so the trailing
@@ -2960,6 +2960,15 @@ NTSTATUS VioGpuVidPN::SetVidPnSourceAddress(const DXGKARG_SETVIDPNSOURCEADDRESS 
 
     InterlockedOr(&m_shouldFlip, 1);
 
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS VioGpuVidPN::SetVidPnSourceAddress(const DXGKARG_SETVIDPNSOURCEADDRESS *pSetVidPnSourceAddress)
+{
+    NTSTATUS status = UpdateSourceAddress(pSetVidPnSourceAddress->hAllocation,
+                                          pSetVidPnSourceAddress->PrimaryAddress);
+
+    VioGpuAllocation *newRes = VioGpuAllocation::FromHandle(pSetVidPnSourceAddress->hAllocation);
     DbgPrint(TRACE_LEVEL_VERBOSE, ("<---> %s res_id=%d isBlob=%d, vidPnSrcId=%d, duration=%lld\n",
                                    __FUNCTION__,
                                    newRes ? newRes->GetId() : 0,
@@ -2967,8 +2976,57 @@ NTSTATUS VioGpuVidPN::SetVidPnSourceAddress(const DXGKARG_SETVIDPNSOURCEADDRESS 
                                    pSetVidPnSourceAddress->VidPnSourceId,
                                    pSetVidPnSourceAddress->Duration));
 
-    return STATUS_SUCCESS;
-};
+    return status;
+}
+
+NTSTATUS VioGpuVidPN::SetVidPnSourceAddressWithMpo3(
+    DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3 *pSetVidPnSourceAddressWithMpo3)
+{
+    if (!pSetVidPnSourceAddressWithMpo3)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    HANDLE hAlloc = NULL;
+    PHYSICAL_ADDRESS primaryAddr = {0};
+
+    if (pSetVidPnSourceAddressWithMpo3->ppPlanes)
+    {
+        for (UINT i = 0; i < pSetVidPnSourceAddressWithMpo3->PlaneCount; i++)
+        {
+            const DXGK_MULTIPLANE_OVERLAY_PLANE3 *pPlane = pSetVidPnSourceAddressWithMpo3->ppPlanes[i];
+            if (!pPlane || !pPlane->InputFlags.Enabled)
+            {
+                continue;
+            }
+            if (pPlane->LayerIndex == 0 || hAlloc == NULL)
+            {
+                if (pPlane->ContextCount > 0 && pPlane->ppContextData && pPlane->ppContextData[0])
+                {
+                    hAlloc = pPlane->ppContextData[0]->hAllocation;
+                    primaryAddr = pPlane->ppContextData[0]->SegmentAddress;
+                }
+                if (pPlane->LayerIndex == 0)
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    NTSTATUS status = UpdateSourceAddress(hAlloc, primaryAddr);
+
+    VioGpuAllocation *newRes = VioGpuAllocation::FromHandle(hAlloc);
+    DbgPrint(TRACE_LEVEL_VERBOSE, ("<---> %s res_id=%d isBlob=%d, vidPnSrcId=%d, planes=%u, duration=%u\n",
+                                   __FUNCTION__,
+                                   newRes ? newRes->GetId() : 0,
+                                   newRes ? newRes->IsBlob() : FALSE,
+                                   pSetVidPnSourceAddressWithMpo3->VidPnSourceId,
+                                   pSetVidPnSourceAddressWithMpo3->PlaneCount,
+                                   pSetVidPnSourceAddressWithMpo3->Duration));
+
+    return status;
+}
 
 void VioGpuVidPN::RearmFlipIfScanout(VioGpuAllocation *res)
 {

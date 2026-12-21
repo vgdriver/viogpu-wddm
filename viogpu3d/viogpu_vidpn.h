@@ -126,7 +126,10 @@ class VioGpuVidPN
     // armed flip.  Only wakes the flip thread; does no work at DISPATCH.
     void OnPresentTokenRetired();
 
+    NTSTATUS UpdateSourceAddress(HANDLE hAllocation, PHYSICAL_ADDRESS primaryAddress);
     NTSTATUS SetVidPnSourceAddress(const DXGKARG_SETVIDPNSOURCEADDRESS *pSetVidPnSourceAddress);
+    NTSTATUS SetVidPnSourceAddressWithMpo3(
+        DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3 *pSetVidPnSourceAddressWithMpo3);
 
     // Override the source-0 scanout to an arbitrary allocation (a standing
     // dmabuf primary the UMD blits the composited frame into), independent of
